@@ -1,0 +1,29 @@
+# Dependabot 版本更新配置
+# 有了这个文件, Dependabot 才会定期检查依赖并发升级 PR
+# (仅打开仓库设置里的开关是不够的)
+# 文档: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  # Python 依赖 (Dependabot 的 pip 生态读 requirements.txt,
+  # 不读 pyproject.toml 的 [project].dependencies, 两者需保持同步)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # aiosendspin 已用 <10.0.0 上限锁住协议大版本, 升级 PR 会停留在
+    # 兼容范围内; 10.x 需要等 Music Assistant 服务端支持后手动迁移
+    allow:
+      - dependency-type: "all"
+    groups:
+      # 补丁/小版本升级合成一个 PR, 避免每周刷屏
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # 构建工作流里用到的 GitHub Actions (checkout / setup-python 等)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

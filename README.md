@@ -2,9 +2,8 @@
 
 A Windows client that emulates an ESPHome device for seamless Home Assistant integration. Enables voice assistant, system monitoring, remote control, and more.
 
-> **🐍 Built with Python** - This project is developed entirely in Python, making it easy to migrate to macOS or Linux. Most of the code is cross-platform, only a few Windows-specific modules (like `pycaw` for audio control) need to be replaced with platform-specific alternatives.
-
-> **📝 Early Stage** - This is still an early version. If you have feature requests, please submit them in the [Issues](https://github.com/ha-china/ha-windows/issues). I will evaluate each request based on exe size impact and system performance, and gradually add features.
+> **💡 只需要设备监控？** 如果你只想在 Home Assistant 里查看电脑传感器（CPU、内存、温度、电池等），轻量专用的 [System Bridge](https://system-bridge.timmo.dev/) 可能更合适——本项目是完整的语音助手 + 媒体播放器。
+> **Only need device monitoring?** If all you want is PC sensors (CPU, memory, temperatures, battery, ...) in Home Assistant, the lightweight [System Bridge](https://system-bridge.timmo.dev/) may be a better fit — this project is a full voice assistant + media player.
 
 ## ✨ Features
 
@@ -433,10 +432,6 @@ pytest tests/
 - Python 3.12+ (if running from source)
 - Microphone (for voice assistant)
 - Network connection to Home Assistant
-
-## 📝 Notes
-
-- **Only need device monitoring?** This app is a full voice satellite + media player. If all you want is to see PC sensors (CPU, memory, temperatures, battery, ...) in Home Assistant, consider [System Bridge](https://system-bridge.timmo.dev/) instead - it is a lightweight, dedicated bridge for exactly that.
 
 ## 🤝 Contributing
 

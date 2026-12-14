@@ -272,8 +272,6 @@ class VoiceAssistantMixin:
 
         Only send audio when in streaming state
         """
-        if not self._remote_features_enabled():
-            return
         if not self._is_streaming_audio:
             return
 
@@ -332,8 +330,6 @@ class VoiceAssistantMixin:
 
         References linux-voice-assistant's wakeup
         """
-        if not self._remote_features_enabled():
-            return
         if self._timer_finished:
             # If timer is ringing, stop timer
             self._timer_finished = False

@@ -434,6 +434,10 @@ pytest tests/
 - Microphone (for voice assistant)
 - Network connection to Home Assistant
 
+## 📝 Notes
+
+- **Only need device monitoring?** This app is a full voice satellite + media player. If all you want is to see PC sensors (CPU, memory, temperatures, battery, ...) in Home Assistant, consider [System Bridge](https://system-bridge.timmo.dev/) instead - it is a lightweight, dedicated bridge for exactly that.
+
 ## 🤝 Contributing
 
 Contributions are welcome! Feel free to submit a Pull Request.

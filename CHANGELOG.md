@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachallg.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+- Tray-hidden (sensors-only) mode (issue #11) and every piece of its machinery: the "Hide Tray Icon" tray menu item, the HA "Tray Icon" switch entity (`src/sensors/tray_icon_switch.py`, key 701), the `tray_icon_hidden` preference, the `_remote_features_enabled` gating (VA/Sendspin/remote commands are now always available) and the tray-icon visibility plumbing. A setup that hides the icon only to watch device sensors is better served by [System Bridge](https://system-bridge.timmo.dev/) - see the README "Notes".
+
 ## [1.5.0] - 2026-10-27
 
 ### Added

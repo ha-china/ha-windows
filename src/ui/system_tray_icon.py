@@ -107,11 +107,9 @@ class SystemTrayIcon:
         self._on_mini_player_toggle: Optional[Callable] = None
         self._on_sendspin_toggle: Optional[Callable] = None
         self._on_conversation: Optional[Callable] = None
-        self._on_tray_hide: Optional[Callable] = None
         self._on_run_as_admin: Optional[Callable] = None
         self._version = "0.0.0"
         self._sendspin_connected = False
-        self._icon_visible = True  # tray-hidden mode: suppress icon repaints
 
     def create_icon_image(self, width: int = 64, height: int = 64) -> Image.Image:
         color = self._PHASE_COLORS.get(self._current_phase, self._PHASE_COLORS[self.PHASE_IDLE])
@@ -141,10 +139,6 @@ class SystemTrayIcon:
 
     def _replace_icon(self, hwnd: int) -> None:
         """Delete and re-add tray icon to force visual update"""
-        # Tray-hidden mode: re-adding would resurrect the hidden icon
-        # (e.g. when HA reconnects and a phase change triggers a repaint).
-        if not self._icon_visible:
-            return
         # Delete old icon
         _shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(_NID(cbSize=ctypes.sizeof(_NID), hWnd=hwnd)))
 
@@ -375,49 +369,11 @@ class SystemTrayIcon:
         logger.info("About menu clicked")
         show_about_dialog(self._version)
 
-    # --- Tray-hidden (sensors-only) mode ---------------------------------------
-
-    def _current_tray_hidden(self) -> bool:
-        if self._state is None:
-            return False
-        return getattr(self._state.preferences, "tray_icon_hidden", False)
-
-    def _on_hide_menu(self, icon, item) -> None:
-        logger.info("Hide tray icon menu clicked")
-        if self._on_tray_hide:
-            try:
-                self._on_tray_hide()
-            except Exception as e:
-                logger.error(f"Failed to hide tray icon: {e}")
-
-    def set_icon_visible(self, visible: bool) -> None:
-        """Show or hide the tray icon (pystray supports runtime visibility)."""
-        visible = bool(visible)
-        # Track the intent even when the icon is not up yet, so phase-change
-        # repaints between start() and this call cannot resurrect it.
-        self._icon_visible = visible
-        if self.icon is None:
-            return
-        try:
-            self.icon.visible = visible
-            logger.info(f"Tray icon {'shown' if visible else 'hidden'}")
-        except Exception as e:
-            logger.error(f"Failed to change tray icon visibility: {e}")
+    # --- Tray visibility ---------------------------------------------------------
 
     def _run_icon(self, icon: pystray.Icon) -> None:
         self._icon_ready.set()
-
-        def _setup(icon):
-            # The default pystray setup shows the icon unconditionally, and
-            # setting visible=False before the loop starts is a no-op (the
-            # property short-circuits on the initial False). Apply the
-            # tray-hidden intent here instead, once the backend is ready.
-            try:
-                icon.visible = self._icon_visible
-            except Exception as e:
-                logger.debug(f"Tray icon setup visibility failed: {e}")
-
-        icon.run(_setup)
+        icon.run()
 
     def start(self, name: str = None, ip: str = None, port: int = None) -> None:
         if self._running:
@@ -458,11 +414,6 @@ class SystemTrayIcon:
                 pystray.MenuItem(
                     _i18n.t("settings_output_device"),
                     pystray.Menu(self._output_menu_items),
-                ),
-                pystray.MenuItem(
-                    _i18n.t("tray_hide_icon"),
-                    lambda icon, item: self._on_hide_menu(icon, item),
-                    visible=lambda item: not self._current_tray_hidden(),
                 ),
                 pystray.MenuItem(
                     _i18n.t("run_as_admin"),
@@ -535,15 +486,12 @@ class SystemTrayIcon:
         on_sendspin_toggle: Callable = None,
         on_run_as_admin: Callable = None,
         on_mini_player_toggle: Callable = None,
-        on_tray_hide: Callable = None,
     ) -> None:
         self._on_quit = on_quit
         if on_mic_change is not None:
             self._on_mic_change = on_mic_change
         if on_output_change is not None:
             self._on_output_change = on_output_change
-        if on_tray_hide is not None:
-            self._on_tray_hide = on_tray_hide
         if on_mute_change is not None:
             self._on_mute_change = on_mute_change
         if on_conversation is not None:

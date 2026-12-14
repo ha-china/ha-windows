@@ -231,9 +231,6 @@ class Preferences:
     # Voice PE-calibrated floor (1.0). Default 0.5 ≈ HA Voice PE "Moderately
     # sensitive".
     wake_word_sensitivity: float = 0.5
-    # Tray-hidden (sensors-only) mode: icon hidden, VA/Sendspin/remote
-    # commands unloaded; the HA "Tray Icon" switch is the only way back.
-    tray_icon_hidden: bool = False
 
 
 class WindowsVolumeController:
@@ -758,7 +755,6 @@ class ServerState:
                             "sendspin_enabled": self.preferences.sendspin_enabled,
                             "mini_player_enabled": self.preferences.mini_player_enabled,
                             "wake_word_sensitivity": self.preferences.wake_word_sensitivity,
-                            "tray_icon_hidden": self.preferences.tray_icon_hidden,
                         },
                         f,
                         ensure_ascii=False,
@@ -796,7 +792,6 @@ class ServerState:
                     )
                 except (TypeError, ValueError):
                     self.preferences.wake_word_sensitivity = DEFAULT_WAKE_WORD_SENSITIVITY
-                self.preferences.tray_icon_hidden = data.get("tray_icon_hidden", False)
 
         except Exception as e:
             logger.error(f"Failed to load preferences: {e}")

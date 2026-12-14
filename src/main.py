@@ -216,9 +216,6 @@ class HomeAssistantWindows:
             # Step 2: Register mDNS service broadcast
             await self._register_mdns_service()
 
-            # Step 2.5: Apply persisted tray-hidden (sensors-only) mode
-            self._apply_initial_tray_hidden()
-
             # Step 3: Start wake word detection
             await self._start_wake_word_detection()
 
@@ -261,7 +258,6 @@ class HomeAssistantWindows:
         self.api_server.set_muted_callback(self._set_muted)
         self.api_server.set_wake_word_sensitivity_callback(self._apply_wake_word_sensitivity)
         self.api_server.set_conversation_callback(self._on_conversation_text)
-        self.api_server.set_tray_hidden_callback(self._set_tray_icon_hidden)
 
         # Arm the stop-word chain: the "stop" model ships with the app but must
         # be loaded into state here - nothing else ever sets state.stop_word,
@@ -376,65 +372,6 @@ class HomeAssistantWindows:
         except Exception as e:
             logger.debug(f"Entity refresh schedule failed: {e}")
 
-    def _set_tray_icon_hidden(self, hidden: bool) -> None:
-        """Enter/exit tray-hidden (sensors-only) mode (issue #11).
-
-        Hidden: tray icon gone, HA only sees device-status sensors plus the
-        always-available Tray Icon switch; voice assistant, Sendspin and
-        remote commands are unloaded. Shown: everything loads back.
-        """
-        state = self.api_server.state
-        if bool(getattr(state.preferences, "tray_icon_hidden", False)) == hidden:
-            return
-        state.preferences.tray_icon_hidden = hidden
-        state.save_preferences()
-        logger.info(f"🫥 Tray-hidden mode: {'ON' if hidden else 'OFF'}")
-
-        if hidden:
-            if self.sendspin is not None:
-                self._schedule(self._stop_sendspin())
-            self._stop_wake_word_detection()
-            from src.core.hotkey_manager import get_hotkey_manager
-
-            get_hotkey_manager().remove_hotkey()
-            try:
-                from src.ui import conversation_bubble, mini_player
-
-                conversation_bubble.set_enabled(False)
-                mini_player.hide()
-            except Exception as e:
-                logger.debug(f"Tray-hidden UI teardown failed: {e}")
-        else:
-            self._schedule(self._start_wake_word_detection())
-            if getattr(state.preferences, "sendspin_enabled", True):
-                self._schedule(self._start_sendspin())
-            try:
-                from src.ui import conversation_bubble
-
-                conversation_bubble.set_enabled(state.preferences.conversation_bubble_enabled)
-            except Exception as e:
-                logger.debug(f"Tray-hidden UI restore failed: {e}")
-
-        if self.tray:
-            self.tray.set_icon_visible(not hidden)
-
-        # HA must re-list entities to add/remove the functional ones
-        self._refresh_ha_entities()
-
-    def _apply_initial_tray_hidden(self) -> None:
-        """Apply a persisted tray-hidden preference at startup."""
-        if not getattr(self.api_server.state.preferences, "tray_icon_hidden", False):
-            return
-        logger.info("🫥 Starting in tray-hidden (sensors-only) mode")
-        try:
-            from src.ui import conversation_bubble
-
-            conversation_bubble.set_enabled(False)
-        except Exception as e:
-            logger.debug(f"Conversation bubble disable failed: {e}")
-        if self.tray:
-            self.tray.set_icon_visible(False)
-
     def _on_tray_mute_toggle(self, muted: bool) -> None:
         """Handle mute toggle from tray, syncing to HA if connected."""
         if self.api_server and self.api_server.protocol:
@@ -480,9 +417,6 @@ class HomeAssistantWindows:
 
     async def _start_sendspin(self) -> None:
         """Start the Sendspin audio receiver (Music Assistant streams music to us)."""
-        if getattr(self.api_server.state.preferences, "tray_icon_hidden", False):
-            logger.info("Tray-hidden mode: skipping Sendspin receiver")
-            return
         if not getattr(self.api_server.state.preferences, "sendspin_enabled", True):
             logger.info("Sendspin player disabled by preference, skipping")
             return
@@ -785,7 +719,6 @@ class HomeAssistantWindows:
             on_sendspin_toggle=self._on_tray_sendspin_toggle,
             on_run_as_admin=self._relaunch_as_admin,
             on_mini_player_toggle=self._on_tray_mini_player_toggle,
-            on_tray_hide=lambda: self._set_tray_icon_hidden(True),
         )
 
         # Apply the saved output device to the local playback backends
@@ -870,9 +803,6 @@ class HomeAssistantWindows:
 
     async def _start_wake_word_detection(self):
         """Start voice recording and, if available, wake word detection."""
-        if getattr(self.api_server.state.preferences, "tray_icon_hidden", False):
-            logger.info("Tray-hidden mode: skipping wake word detection")
-            return
         # The audio recorder is always created/started (used for voice input too).
         self._audio_recorder = AudioRecorder(self.api_server.state.preferences.mic_device or None)
         self._audio_recorder.muted = self.api_server.state.preferences.muted

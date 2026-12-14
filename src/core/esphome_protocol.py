@@ -115,7 +115,6 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
         self._thinking_sound_entity = None
         self._mic_mute_entity = None
         self._wake_word_sensitivity_entity = None
-        self._tray_icon_entity = None
         self._state_update_task: Optional[asyncio.Task] = None
         self._processing = False
         self._ha_host: Optional[str] = None
@@ -132,9 +131,6 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
         # Conversation text callback for tray balloon notifications
         self._conversation_callback: Optional[Callable[[str, str], None]] = None
 
-        # Tray icon visibility callback (sensors-only mode toggle, set by main)
-        self._tray_hidden_callback: Optional[Callable[[bool], None]] = None
-
         # Debug capture of the audio actually streamed to HA (last conversation)
         self._debug_audio_chunks: List[bytes] = []
         self._audio_chunks_sent = 0
@@ -145,15 +141,6 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
     def is_playing_tts(self) -> bool:
         """Thread-safe view of the TTS playback flag (read from the audio thread)."""
         return self._is_playing_tts
-
-    def _remote_features_enabled(self) -> bool:
-        """False in tray-hidden (sensors-only) mode.
-
-        With the tray icon hidden only device-status sensors are reported:
-        voice assistant, media player, Sendspin and remote commands are
-        unloaded. The single source of truth is the persisted preference.
-        """
-        return not getattr(self.state.preferences, "tray_icon_hidden", False)
 
     def close_connection(self) -> None:
         """Drop the HA connection so it reconnects and re-lists entities.
@@ -183,10 +170,6 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
     def set_conversation_callback(self, callback: Optional[Callable[[str, str], None]]) -> None:
         self._conversation_callback = callback
 
-    def set_tray_hidden_callback(self, callback: Optional[Callable[[bool], None]]) -> None:
-        """Register the callback that applies tray-hidden (sensors-only) mode."""
-        self._tray_hidden_callback = callback
-
     def _set_wake_word_sensitivity(self, sensitivity: float) -> None:
         """Persist and apply wake word sensitivity (called by the number entity)."""
         try:
@@ -200,14 +183,6 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
                 self._wake_word_sensitivity_callback(clamped)
             except Exception as e:
                 logger.error(f"Failed to apply wake word sensitivity: {e}")
-
-    def _set_tray_hidden_and_push(self, hidden: bool) -> None:
-        """Apply tray-hidden mode (called by the Tray Icon switch entity)."""
-        if self._tray_hidden_callback:
-            try:
-                self._tray_hidden_callback(hidden)
-            except Exception as e:
-                logger.error(f"Failed to apply tray-hidden mode: {e}")
 
     def _set_muted(self, muted: bool) -> None:
         """Persist and apply microphone mute state (called by switch entity)."""
@@ -393,20 +368,15 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
             self.send_messages([PingResponse()])
         # Voice Assistant messages
         elif isinstance(msg_inst, VoiceAssistantEventResponse):
-            if self._remote_features_enabled():
-                self._handle_voice_event(msg_inst)
+            self._handle_voice_event(msg_inst)
         elif isinstance(msg_inst, VoiceAssistantAnnounceRequest):
-            if self._remote_features_enabled():
-                self._handle_announce_request(msg_inst)
+            self._handle_announce_request(msg_inst)
         elif isinstance(msg_inst, VoiceAssistantTimerEventResponse):
-            if self._remote_features_enabled():
-                self._handle_timer_event(msg_inst)
+            self._handle_timer_event(msg_inst)
         elif isinstance(msg_inst, VoiceAssistantConfigurationRequest):
-            if self._remote_features_enabled():
-                self._handle_voice_config(msg_inst)
+            self._handle_voice_config(msg_inst)
         elif isinstance(msg_inst, VoiceAssistantSetConfiguration):
-            if self._remote_features_enabled():
-                self._handle_set_voice_config(msg_inst)
+            self._handle_set_voice_config(msg_inst)
         # Entity messages
         else:
             msgs = list(self.handle_message(msg_inst))
@@ -496,7 +466,6 @@ class ESPHomeServer:
         self._muted_callback: Optional[Callable[[bool], None]] = None
         self._wake_word_sensitivity_callback: Optional[Callable[[float], None]] = None
         self._conversation_callback: Optional[Callable[[str, str], None]] = None
-        self._tray_hidden_callback: Optional[Callable[[bool], None]] = None
 
     def set_phase_callback(self, callback: Optional[Callable[[str], None]]) -> None:
         self._phase_callback = callback
@@ -518,11 +487,6 @@ class ESPHomeServer:
         if self._protocol:
             self._protocol.set_conversation_callback(callback)
 
-    def set_tray_hidden_callback(self, callback: Optional[Callable[[bool], None]]) -> None:
-        self._tray_hidden_callback = callback
-        if self._protocol:
-            self._protocol.set_tray_hidden_callback(callback)
-
     async def start(self) -> bool:
         """Start server"""
         try:
@@ -540,8 +504,6 @@ class ESPHomeServer:
                     self._protocol.set_wake_word_sensitivity_callback(self._wake_word_sensitivity_callback)
                 if self._conversation_callback:
                     self._protocol.set_conversation_callback(self._conversation_callback)
-                if self._tray_hidden_callback:
-                    self._protocol.set_tray_hidden_callback(self._tray_hidden_callback)
                 return self._protocol
 
             self.server = await loop.create_server(

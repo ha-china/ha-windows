@@ -2,8 +2,7 @@
 
 A Windows client that emulates an ESPHome device for seamless Home Assistant integration. Enables voice assistant, system monitoring, remote control, and more.
 
-> **💡 只需要设备监控？** 如果你只想在 Home Assistant 里查看电脑传感器（CPU、内存、温度、电池等），轻量专用的 [System Bridge](https://system-bridge.timmo.dev/) 可能更合适——本项目是完整的语音助手 + 媒体播放器。
-> **Only need device monitoring?** If all you want is PC sensors (CPU, memory, temperatures, battery, ...) in Home Assistant, the lightweight [System Bridge](https://system-bridge.timmo.dev/) may be a better fit — this project is a full voice assistant + media player.
+> **💡 Only need device monitoring?** If all you want is PC sensors (CPU, memory, temperatures, battery, ...) in Home Assistant, the lightweight [System Bridge](https://system-bridge.timmo.dev/) may be a better fit — this project is a full voice assistant + media player.
 
 ## ✨ Features
 

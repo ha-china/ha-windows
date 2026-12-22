@@ -96,6 +96,9 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
         self._tts_played = False
         self._continue_conversation = False
         self._timer_finished = False
+        # Set by stop(): a manual stop must win over the continue-conversation
+        # preference for the playback that is being torn down
+        self._suppress_continue_once = False
         self._is_playing_tts = False  # Flag to pause wake word detection during TTS playback
         self._volume_ducking_enabled = False  # User preference: do not lower global system volume
 
@@ -115,6 +118,7 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
         self._thinking_sound_entity = None
         self._mic_mute_entity = None
         self._wake_word_sensitivity_entity = None
+        self._continue_conversation_entity = None
         self._state_update_task: Optional[asyncio.Task] = None
         self._processing = False
         self._ha_host: Optional[str] = None
@@ -248,6 +252,7 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
         self._tts_url = None
         self._tts_played = False
         self._continue_conversation = False
+        self._suppress_continue_once = False
         self._cancel_state_updates()
 
         # Drop the satellite reference so a dead connection does not keep the

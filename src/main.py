@@ -389,6 +389,17 @@ class HomeAssistantWindows:
         conversation_bubble.set_enabled(enabled)
         logger.info(f"💬 Conversation bubbles {'enabled' if enabled else 'disabled'}")
 
+    def _on_tray_continue_conversation_toggle(self, enabled: bool) -> None:
+        """Handle continue conversation toggle from tray, syncing to HA if connected."""
+        if self.api_server and self.api_server.protocol:
+            self.api_server.protocol._set_continue_conversation_enabled(enabled)
+        else:
+            state = self.api_server.state
+            state.continue_conversation_enabled = enabled
+            state.preferences.continue_conversation = enabled
+            state.save_preferences()
+        logger.info(f"💬 Continue conversation {'enabled' if enabled else 'disabled'}")
+
     async def _start_event_stream(self) -> None:
         """Start the opt-in local event stream (--event-port) for overlays."""
         if not self.event_port:
@@ -716,6 +727,7 @@ class HomeAssistantWindows:
             on_output_change=self._set_output_device,
             on_mute_change=self._on_tray_mute_toggle,
             on_bubble_toggle=self._on_tray_bubble_toggle,
+            on_continue_conversation_toggle=self._on_tray_continue_conversation_toggle,
             on_sendspin_toggle=self._on_tray_sendspin_toggle,
             on_run_as_admin=self._relaunch_as_admin,
             on_mini_player_toggle=self._on_tray_mini_player_toggle,

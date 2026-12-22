@@ -106,6 +106,7 @@ class SystemTrayIcon:
         self._on_bubble_toggle: Optional[Callable] = None
         self._on_mini_player_toggle: Optional[Callable] = None
         self._on_sendspin_toggle: Optional[Callable] = None
+        self._on_continue_conversation_toggle: Optional[Callable] = None
         self._on_conversation: Optional[Callable] = None
         self._on_run_as_admin: Optional[Callable] = None
         self._version = "0.0.0"
@@ -295,6 +296,22 @@ class SystemTrayIcon:
             except Exception as e:
                 logger.error(f"Failed to toggle conversation bubbles: {e}")
 
+    # --- Continue conversation --------------------------------------------
+
+    def _current_continue_conversation(self) -> bool:
+        if self._state is None:
+            return False
+        return bool(getattr(self._state.preferences, "continue_conversation", False))
+
+    def _toggle_continue_conversation(self) -> None:
+        new_state = not self._current_continue_conversation()
+        logger.info(f"Continue conversation toggled: {new_state}")
+        if self._on_continue_conversation_toggle:
+            try:
+                self._on_continue_conversation_toggle(new_state)
+            except Exception as e:
+                logger.error(f"Failed to toggle continue conversation: {e}")
+
     def _show_conversation_balloon(self, msg_type: str, text: str) -> None:
         """Show a colored conversation bubble near the tray with STT/TTS text."""
         from src.ui.conversation_bubble import show_conversation_bubble
@@ -407,6 +424,11 @@ class SystemTrayIcon:
                     checked=lambda item: self._current_bubbles_enabled(),
                 ),
                 pystray.MenuItem(
+                    _i18n.t("continue_conversation"),
+                    lambda icon, item: self._toggle_continue_conversation(),
+                    checked=lambda item: self._current_continue_conversation(),
+                ),
+                pystray.MenuItem(
                     _i18n.t("sendspin_player"),
                     pystray.Menu(self._sendspin_menu_items),
                 ),
@@ -484,6 +506,7 @@ class SystemTrayIcon:
         on_conversation: Callable = None,
         on_bubble_toggle: Callable = None,
         on_sendspin_toggle: Callable = None,
+        on_continue_conversation_toggle: Callable = None,
         on_run_as_admin: Callable = None,
         on_mini_player_toggle: Callable = None,
     ) -> None:
@@ -500,6 +523,8 @@ class SystemTrayIcon:
             self._on_bubble_toggle = on_bubble_toggle
         if on_sendspin_toggle is not None:
             self._on_sendspin_toggle = on_sendspin_toggle
+        if on_continue_conversation_toggle is not None:
+            self._on_continue_conversation_toggle = on_continue_conversation_toggle
         if on_run_as_admin is not None:
             self._on_run_as_admin = on_run_as_admin
         if on_mini_player_toggle is not None:

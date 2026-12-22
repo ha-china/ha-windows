@@ -41,6 +41,8 @@ class PlaybackMixin:
 
         # Set continue conversation flag
         self._continue_conversation = msg.start_conversation
+        # A fresh announcement starts a clean continue-conversation cycle
+        self._suppress_continue_once = False
 
         # Add stop word
         if self.state.stop_word:
@@ -124,7 +126,9 @@ class PlaybackMixin:
         # Send completion message
         self.send_messages([VoiceAssistantAnnounceFinished()])
 
-        if self._continue_conversation:
+        if self._continue_conversation or (
+            self.state.continue_conversation_enabled and not self._suppress_continue_once
+        ):
             # Continue conversation
             self.send_messages([VoiceAssistantRequest(start=True)])
             self._is_streaming_audio = True

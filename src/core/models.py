@@ -230,6 +230,9 @@ class Preferences:
     # Voice PE-calibrated floor (1.0). Default 0.5 ≈ HA Voice PE "Moderately
     # sensitive".
     wake_word_sensitivity: float = 0.5
+    # Keep listening after each reply/announcement so the user can speak a
+    # follow-up without repeating the wake word
+    continue_conversation: bool = False
 
 
 class WindowsVolumeController:
@@ -731,6 +734,7 @@ class ServerState:
     wake_words_changed: bool = False
     refractory_seconds: float = 2.0
     thinking_sound_enabled: bool = False
+    continue_conversation_enabled: bool = False
     volume: float = 1.0
 
     def save_preferences(self) -> None:
@@ -754,6 +758,7 @@ class ServerState:
                             "sendspin_enabled": self.preferences.sendspin_enabled,
                             "mini_player_enabled": self.preferences.mini_player_enabled,
                             "wake_word_sensitivity": self.preferences.wake_word_sensitivity,
+                            "continue_conversation": self.preferences.continue_conversation,
                         },
                         f,
                         ensure_ascii=False,
@@ -784,6 +789,7 @@ class ServerState:
                 self.preferences.conversation_bubble_enabled = data.get("conversation_bubble_enabled", True)
                 self.preferences.sendspin_enabled = data.get("sendspin_enabled", True)
                 self.preferences.mini_player_enabled = data.get("mini_player_enabled", True)
+                self.preferences.continue_conversation = data.get("continue_conversation", False)
                 # Clamp to 0.0-1.0 so a corrupt file cannot poison detection
                 try:
                     self.preferences.wake_word_sensitivity = max(
@@ -875,5 +881,6 @@ def create_default_state(name: str) -> ServerState:
         state.tts_player.set_volume(initial_volume)
 
     state.thinking_sound_enabled = state.preferences.thinking_sound == 1
+    state.continue_conversation_enabled = bool(state.preferences.continue_conversation)
 
     return state

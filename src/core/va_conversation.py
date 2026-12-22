@@ -54,6 +54,7 @@ class VoiceAssistantMixin:
             self._tts_url = data.get("url")
             self._tts_played = False
             self._continue_conversation = False
+            self._suppress_continue_once = False
             self._processing = False
             self._debug_audio_chunks = []
             self._set_phase("listening")
@@ -385,6 +386,9 @@ class VoiceAssistantMixin:
             # the pipeline right after the user asked it to shut up.
             self._tts_played = True
             self._continue_conversation = False
+            # A manual stop must win even if the continue-conversation
+            # preference would otherwise reopen the mic after playback ends
+            self._suppress_continue_once = True
             logger.debug("Manually stopped TTS")
             self._tts_finished()
 
@@ -431,3 +435,14 @@ class VoiceAssistantMixin:
 
         if self._thinking_sound_entity is not None:
             self.send_messages(list(self._thinking_sound_entity.handle_message(SubscribeHomeAssistantStatesRequest())))
+
+    def _set_continue_conversation_enabled(self, enabled: bool) -> None:
+        """Persist continue conversation switch state."""
+        self.state.continue_conversation_enabled = bool(enabled)
+        self.state.preferences.continue_conversation = bool(enabled)
+        self.state.save_preferences()
+
+        if self._continue_conversation_entity is not None:
+            self.send_messages(
+                list(self._continue_conversation_entity.handle_message(SubscribeHomeAssistantStatesRequest()))
+            )

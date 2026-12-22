@@ -202,6 +202,17 @@ class EntityRegistryMixin:
                 set_sensitivity=self._set_wake_word_sensitivity,
             )
 
+        if self._continue_conversation_entity is None:
+            from src.sensors.continue_conversation_switch import ContinueConversationSwitchEntity
+
+            self._continue_conversation_entity = ContinueConversationSwitchEntity(
+                key=900,
+                name=_i18n.t("continue_conversation"),
+                object_id="continue_conversation",
+                get_enabled=lambda: self.state.continue_conversation_enabled,
+                set_enabled=self._set_continue_conversation_enabled,
+            )
+
         # Get hotkey manager
         if self._hotkey_manager is None:
             from src.core.hotkey_manager import get_hotkey_manager
@@ -232,6 +243,7 @@ class EntityRegistryMixin:
             yield from self._thinking_sound_entity.handle_message(msg)
             yield from self._mic_mute_entity.handle_message(msg)
             yield from self._wake_word_sensitivity_entity.handle_message(msg)
+            yield from self._continue_conversation_entity.handle_message(msg)
 
         elif isinstance(msg, SubscribeHomeAssistantStatesRequest):
             # Send sensor states
@@ -241,6 +253,7 @@ class EntityRegistryMixin:
             yield from self._thinking_sound_entity.handle_message(msg)
             yield from self._mic_mute_entity.handle_message(msg)
             yield from self._wake_word_sensitivity_entity.handle_message(msg)
+            yield from self._continue_conversation_entity.handle_message(msg)
             self._ensure_state_updates_started()
 
         elif isinstance(msg, MediaPlayerCommandRequest):
@@ -263,6 +276,8 @@ class EntityRegistryMixin:
                 yield from self._thinking_sound_entity.handle_message(msg)
             if self._mic_mute_entity is not None:
                 yield from self._mic_mute_entity.handle_message(msg)
+            if self._continue_conversation_entity is not None:
+                yield from self._continue_conversation_entity.handle_message(msg)
 
         elif isinstance(msg, NumberCommandRequest):
             if self._wake_word_sensitivity_entity is not None:

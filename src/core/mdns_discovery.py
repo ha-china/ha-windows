@@ -146,14 +146,10 @@ class MDNSBroadcaster:
         mac_address = self.device_info.mac_address or "00:00:00:00:00:01"
         mac_no_colons = mac_address.replace(":", "").lower()
 
-        try:
-            import aioesphomeapi
-            esphome_ver = getattr(aioesphomeapi, "__version__", "2025.9.0")
-        except ImportError:
-            esphome_ver = "2025.9.0"
+        from src.core.models import ESPHOME_CORE_VERSION
 
         txt_record = {
-            "version": esphome_ver,
+            "version": ESPHOME_CORE_VERSION,
             "mac": mac_no_colons,
             "board": "host",
             "platform": "HOST",

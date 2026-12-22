@@ -386,11 +386,15 @@ class ESPHomeProtocol(VoiceAssistantMixin, PlaybackMixin, EntityRegistryMixin, a
     def _handle_hello(self, msg: HelloRequest) -> None:
         """Handle Hello request"""
         logger.debug(f"Client Hello: {msg.client_info}, API {msg.api_version_major}.{msg.api_version_minor}")
+        # Advertise the current native-API version (matches real ESPHome
+        # 2026.11.x firmware). The client-side gates the version unlocks are
+        # benign for this emulator (IR/RF pacing, serial-proxy ack, optional
+        # object_id); unknown message types are ignored downstream.
         self.send_messages(
             [
                 HelloResponse(
                     api_version_major=1,
-                    api_version_minor=10,
+                    api_version_minor=19,
                     name=self.state.name,
                 )
             ]

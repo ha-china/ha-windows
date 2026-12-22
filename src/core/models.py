@@ -22,12 +22,11 @@ from queue import Queue
 from threading import Lock
 from typing import TYPE_CHECKING, Dict, List, Optional, Set, Any, Callable, Tuple
 
-try:
-    import aioesphomeapi
-
-    _ESPHOME_CORE_VERSION = getattr(aioesphomeapi, "__version__", "2025.9.0")
-except ImportError:
-    _ESPHOME_CORE_VERSION = "45.7.0"
+# Emulated ESPHome firmware version reported to Home Assistant (device info,
+# mDNS TXT record). aioesphomeapi has no __version__ attribute, so there is
+# nothing meaningful to derive from it - pin the current stable ESPHome
+# release here and bump it when ESPHome ships a new one.
+ESPHOME_CORE_VERSION = "2026.11.3"
 
 if TYPE_CHECKING:
     from .esphome_protocol import ESPHomeProtocol
@@ -690,7 +689,7 @@ class ServerState:
     mac_address: str
     friendly_name: str = ""
     version: str = "unknown"
-    esphome_version: str = field(default_factory=lambda: _ESPHOME_CORE_VERSION)
+    esphome_version: str = field(default_factory=lambda: ESPHOME_CORE_VERSION)
     manufacturer: str = "ha-china"
     model: str = "Home Assistant Windows"
 

@@ -13,6 +13,8 @@ from collections.abc import Iterable
 
 from aioesphomeapi.api_pb2 import (
     ButtonCommandRequest,
+    DeviceCapabilitiesRequest,
+    DeviceCapabilitiesResponse,
     DeviceInfoRequest,
     DeviceInfoResponse,
     ExecuteServiceRequest,
@@ -22,6 +24,7 @@ from aioesphomeapi.api_pb2 import (
     NumberCommandRequest,
     SubscribeHomeAssistantStatesRequest,
     SwitchCommandRequest,
+    VoiceAssistantCapabilities,
 )
 from aioesphomeapi.model import VoiceAssistantFeature
 from google.protobuf import message
@@ -35,6 +38,17 @@ _i18n = get_i18n()
 
 class EntityRegistryMixin:
     """Entity list responses, service dispatch and periodic state pushes."""
+
+    @staticmethod
+    def _voice_assistant_feature_flags() -> int:
+        """Feature flags advertised in both DeviceInfo and capabilities."""
+        return (
+            VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.ANNOUNCE
+            | VoiceAssistantFeature.START_CONVERSATION
+            | VoiceAssistantFeature.TIMERS
+        )
 
     def _cancel_state_updates(self) -> None:
         """Cancel background state update task."""
@@ -100,13 +114,16 @@ class EntityRegistryMixin:
                 esphome_version=self.state.esphome_version,
                 manufacturer=self.state.manufacturer,
                 model=self.state.model,
-                voice_assistant_feature_flags=(
-                    VoiceAssistantFeature.VOICE_ASSISTANT
-                    | VoiceAssistantFeature.API_AUDIO
-                    | VoiceAssistantFeature.ANNOUNCE
-                    | VoiceAssistantFeature.START_CONVERSATION
-                    | VoiceAssistantFeature.TIMERS
-                ),
+                voice_assistant_feature_flags=self._voice_assistant_feature_flags(),
+            )
+        elif isinstance(msg, DeviceCapabilitiesRequest):
+            # Native API >= 1.15 clients fetch capabilities instead of relying
+            # on the legacy fields in DeviceInfoResponse. Reply promptly or the
+            # client waits for its 10s response timeout and reconnects.
+            yield DeviceCapabilitiesResponse(
+                voice_assistant=VoiceAssistantCapabilities(
+                    feature_flags=self._voice_assistant_feature_flags()
+                )
             )
         elif isinstance(
             msg,

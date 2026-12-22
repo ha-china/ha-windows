@@ -504,3 +504,30 @@ class TestAudioStreamingEdgeCases:
         protocol = create_test_protocol()
 
         assert protocol._is_streaming_audio is False, "Initial streaming state should be False"
+
+
+class TestDeviceCapabilitiesResponse:
+    """Native API >= 1.15 clients request capabilities right after connecting."""
+
+    def test_device_capabilities_request_is_answered(self):
+        from aioesphomeapi.api_pb2 import (
+            DeviceCapabilitiesRequest,
+            DeviceCapabilitiesResponse,
+            DeviceInfoRequest,
+            DeviceInfoResponse,
+        )
+
+        protocol = create_test_protocol()
+
+        info = list(protocol.handle_message(DeviceInfoRequest()))
+        assert isinstance(info[0], DeviceInfoResponse)
+
+        msgs = list(protocol.handle_message(DeviceCapabilitiesRequest()))
+        assert len(msgs) == 1
+        assert isinstance(msgs[0], DeviceCapabilitiesResponse)
+        assert (
+            msgs[0].voice_assistant.feature_flags
+            == info[0].voice_assistant_feature_flags
+        )
+        # Must be serializable and registered for framing on the wire.
+        assert msgs[0].SerializeToString()

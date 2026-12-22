@@ -272,6 +272,141 @@ class TestPlayback:
         assert out.raw == self._silence()
 
 
+class TestReanchorAndRecovery:
+    """Re-anchor must target the PENDING audio, never the stale stream-start
+    timestamp, and a starved consumer must recover when fresh chunks arrive.
+
+    Field bug: after a silent MA reconnect the cursor was re-anchored to the
+    old stream's first chunk every cooldown window, marching the reported
+    skew backwards forever (-473 ms per 5 s) while audio stayed silent.
+    """
+
+    def _make_player(self, state):
+        from src.sendspin_player.sync_audio_player import SyncAudioPlayer
+
+        player = SyncAudioPlayer(
+            compute_play_time=lambda ts: ts,  # identity: play time == server ts
+            now_us=lambda: state["now"],
+            is_synced=lambda: True,
+            on_skew=lambda ms, ok: None,
+        )
+        player._stream = MagicMock()
+        player._started = True
+        return player
+
+    def _out_buffer(self, frames=2048):
+        import ctypes
+
+        return (ctypes.c_char * (frames * 4))()
+
+    def _silence(self, frames=2048):
+        return b"\x00" * (frames * 4)
+
+    def test_reanchor_targets_pending_chunk_not_stream_start(self):
+        state = {"now": 6_500_000}  # past the 5 s re-anchor cooldown
+        player = self._make_player(state)
+        player._first_ts = 0  # stale stream-start anchor
+        player.enqueue(5_000_000, b"\x01" * 4800)  # pending chunk at ts=5 s
+        player._has_played = True
+        player._cursor_us = 4_000_000  # stranded 1 s behind pending audio
+
+        player._apply_correction(loop_us=5_000_000)
+
+        # Re-anchored to the pending chunk's play time, NOT the stale ts=0
+        assert player._cursor_us == 5_000_000
+
+    def test_reanchor_skipped_when_queue_empty(self):
+        state = {"now": 6_500_000}
+        player = self._make_player(state)
+        player._first_ts = 0
+        player._has_played = True
+        player._cursor_us = 4_000_000  # large skew, but nothing pending
+
+        player._apply_correction(loop_us=5_000_000)
+
+        # No pending audio -> no reset (the old code anchored to ts=0 here,
+        # injecting the stream age as a fake skew)
+        assert player._cursor_us == 4_000_000
+
+    def test_underrun_recursor_targets_pending_chunk(self):
+        state = {"now": 4_000_000}
+        player = self._make_player(state)
+        player._first_ts = 0
+        player.enqueue(5_000_000, b"\x01" * 4800)  # future-scheduled
+        player._has_played = True
+        mock_time = MagicMock()
+        mock_time.outputBufferDacTime = 0.0
+        status = MagicMock()
+        status.output_underrun = True
+
+        player._audio_callback(self._out_buffer(), 2048, mock_time, status)
+
+        # Underrun re-cursor took the pending chunk (5 s), not the stale
+        # stream start (0)
+        assert player._cursor_us == 5_000_000
+
+    def test_starved_cursor_recovery_triggers_and_applies(self):
+        state = {"now": 10_000_000}
+        player = self._make_player(state)
+        player._has_played = True
+        player._first_ts = 0
+        player._last_consume_loop = 8_000_000  # consumer idle 2 s
+
+        player.enqueue(11_000_000, b"\x01" * 4800)
+        assert player._pending_reanchor_ts == 11_000_000
+
+        # The PortAudio callback applies the recovery
+        mock_time = MagicMock()
+        mock_time.outputBufferDacTime = 0.0
+        player._audio_callback(self._out_buffer(), 2048, mock_time, None)
+
+        assert player._first_ts == 11_000_000
+        assert player._pending_reanchor_ts is None
+        assert player._cursor_us == 11_000_000  # play time of the fresh chunk
+
+    def test_no_recovery_when_consumer_active(self):
+        state = {"now": 10_000_000}
+        player = self._make_player(state)
+        player._has_played = True
+        player._last_consume_loop = 9_900_000  # consumed 100 ms ago
+
+        player.enqueue(10_000_000, b"\x01" * 4800)
+        assert player._pending_reanchor_ts is None
+
+    def test_reset_stream_state_clears_timeline_keeps_stream(self):
+        state = {"now": 0}
+        player = self._make_player(state)
+        player.enqueue(123, b"\x01" * 4800)
+        player._first_ts = 123
+        player._has_played = True
+        player._cursor_us = 999
+        player._last_consume_loop = 5
+
+        player.reset_stream_state()
+
+        assert player._queue.empty()
+        assert player._leftover is None
+        assert player._first_ts is None
+        assert player._has_played is False
+        assert player._cursor_us == 0
+        assert player._last_consume_loop is None
+        assert player._pending_reanchor_ts is None
+        assert player._stream is not None  # the open stream is untouched
+
+    def test_start_player_resets_reused_player(self):
+        recv = SendspinReceiver(name="Test")
+        recv._output_device = None
+        existing = MagicMock()
+        existing.device = None
+        recv._player = existing
+        with patch.object(player_module, "SyncAudioPlayer") as sap_cls:
+            recv._start_player()
+        # A new stream must not inherit the old timeline
+        existing.reset_stream_state.assert_called_once()
+        existing.start.assert_called_once()
+        sap_cls.assert_not_called()  # same device -> player reused
+
+
 class TestOutputDeviceFallback:
     """start() must try the WASAPI entry, then the same name on MME, then the
     system default - a WASAPI rate rejection (issue #16) may not silence or

@@ -5,9 +5,16 @@ callback on the PortAudio thread and `time_info.outputBufferDacTime` tells us
 exactly when the output buffer reaches the speaker. Incoming chunks carry the
 server timeline; `compute_play_time` maps it onto the shared loop clock. The
 callback compares the mapped DAC moment against each chunk's scheduled play
-instant and writes real PCM only when due - silence otherwise. A server-time
-cursor plus smooth cursor correction keeps the audio permanently inside the
-target skew window (no monotonically growing backlog).
+instant and writes real PCM only when due - silence otherwise.
+
+The cursor only ever moves by consuming audio. When skew runs away (stalled
+stream, mid-track reconnect, clock shift), the cursor is re-anchored to the
+*pending* audio's scheduled play instant - never to the stream-start
+timestamp, which would inject the stream's whole age as a fake skew and, fed
+back every cooldown window, made the reported offset march backwards forever
+(seen as -473 ms per 5 s in the field). If the consumer starves and fresh
+chunks arrive afterwards, the cursor is re-anchored to the fresh chunk so
+playback resumes at the live edge.
 """
 
 from __future__ import annotations
@@ -15,8 +22,6 @@ from __future__ import annotations
 import logging
 import queue
 from typing import Callable, Optional
-
-from aiosendspin.client.time_sync import SendspinTimeFilter
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +37,12 @@ class SyncAudioPlayer:
 
     _MIN_CHUNKS_TO_START = 16  # buffer this many chunks before first sound
     _BLOCKSIZE = 2048  # PortAudio frames per callback (~42 ms @ 48 kHz)
-    _CORRECTION_DEADBAND_US = 2000  # ignore skew below this
     _REANCHOR_THRESHOLD_US = 500000  # reset cursor if skew exceeds this
     _REANCHOR_COOLDOWN_US = 5000000
+    _STARVED_RESTART_IDLE_US = 1_000_000  # consumer idle 1 s -> stranded cursor
+    _STARVE_LOG_INTERVAL_US = 5_000_000  # re-WARN starvation every 5 s
+    _QUEUE_CAP = 64  # must stay ABOVE the startup gate (16) or silence forever
+    _BACKLOG_LOG_INTERVAL_US = 5_000_000  # re-WARN backlog drops every 5 s
 
     def __init__(
         self,
@@ -60,8 +68,11 @@ class SyncAudioPlayer:
         self._first_ts: Optional[int] = None
         self._has_played = False
         self._last_reanchor_loop = 0
+        self._last_consume_loop: Optional[int] = None  # loop time of last consumed sample
+        self._pending_reanchor_ts: Optional[int] = None  # starvation recovery, set by enqueue
+        self._starve_since_loop: Optional[int] = None  # starvation episode logging
+        self._last_backlog_log_us = 0  # backlog-drop warning rate limit
         self._frames_since_report = 0
-        self._sync_filter = SendspinTimeFilter(process_std_dev=0.01, forget_factor=1.01)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -151,10 +162,39 @@ class SyncAudioPlayer:
         self._cursor_rem_us = 0
         self._first_ts = None
         self._has_played = False
+        # A stale cooldown stamp would suppress the first re-anchor of the
+        # next stream (loop time keeps running across streams).
+        self._last_reanchor_loop = 0
+        self._last_consume_loop = None
+        self._pending_reanchor_ts = None
+        self._starve_since_loop = None
+        self._last_backlog_log_us = 0
         # The next stream may target a different device: re-anchor the DAC
         # clock mapping instead of reusing the previous DAC's drift ratio.
         self._dac_loop_samples = []
         self._dac_loop_ratio = 1.0
+
+    def reset_stream_state(self) -> None:
+        """Drop buffered audio and timeline state; keep the PortAudio stream.
+
+        Called when a new Sendspin stream starts (track change, or a silent
+        MA reconnect that never delivered a stream end): the old stream's
+        cursor, anchor timestamp and queue must not leak into the new
+        timeline (that stale anchor is what made the skew march in the
+        field). Same resets as stop(), minus touching the open stream and
+        the DAC clock mapping (same device keeps playing).
+        """
+        self._drain()
+        self._leftover = None
+        self._cursor_us = 0
+        self._cursor_rem_us = 0
+        self._first_ts = None
+        self._has_played = False
+        self._last_reanchor_loop = 0
+        self._last_consume_loop = None
+        self._pending_reanchor_ts = None
+        self._starve_since_loop = None
+        self._last_backlog_log_us = 0
 
     def enqueue(self, server_timestamp_us: int, data: bytes) -> None:
         """Queue a PCM chunk (any thread)."""
@@ -166,14 +206,49 @@ class SyncAudioPlayer:
             # anchored in the callback via compute_play_time(first_ts).
             # Never seed it with the raw server timestamp (epoch µs) or the
             # reported skew becomes a ~2 billion ms garbage value.
+        # Starvation recovery: playback already started but the consumer has
+        # been idle for a while (the queue ran dry - e.g. after a mid-stream
+        # MA reconnect). The cursor is stranded in the past while fresh
+        # chunks are scheduled near *now*; re-anchor on the PortAudio thread
+        # so playback resumes at the live edge instead of staying silent.
+        if (
+            self._has_played
+            and self._pending_reanchor_ts is None
+            and self._last_consume_loop is not None
+        ):
+            now = self._now_us()
+            if now - self._last_consume_loop > self._STARVED_RESTART_IDLE_US:
+                self._pending_reanchor_ts = server_timestamp_us
+                logger.warning(
+                    "SyncAudioPlayer: consumer idle for %.1f s - "
+                    "re-anchoring cursor to fresh chunk (starvation recovery)",
+                    (now - self._last_consume_loop) / 1e6,
+                )
         self._queue.put((server_timestamp_us, data))
-        # Bound: the cap must stay ABOVE the startup gate (16 chunks) or the
-        # gate can never be reached and playback stays silent forever.
-        while self._queue.qsize() > 64:
+        dropped = False
+        while self._queue.qsize() > self._QUEUE_CAP:
             try:
                 self._queue.get_nowait()
+                dropped = True
             except queue.Empty:
                 break
+        if dropped:
+            self._log_backlog()
+
+    def _log_backlog(self) -> None:
+        """Rate-limited WARNING when chunks are dropped for queue overflow."""
+        try:
+            now = self._now_us()
+        except Exception:
+            return
+        if now - self._last_backlog_log_us < self._BACKLOG_LOG_INTERVAL_US:
+            return
+        self._last_backlog_log_us = now
+        logger.warning(
+            "SyncAudioPlayer: backlog full (%d chunks), dropping oldest - "
+            "consumer is slower than the stream",
+            self._QUEUE_CAP,
+        )
 
     def is_ready(self) -> bool:
         return self._started and self._stream is not None
@@ -187,9 +262,25 @@ class SyncAudioPlayer:
         if time_info is None or getattr(time_info, "outputBufferDacTime", None) is None:
             return
         loop_us = self._dac_to_loop_us(time_info.outputBufferDacTime)
+        # Starvation recovery (flag set by enqueue on the websocket thread):
+        # re-anchor the stranded cursor to the audio that just arrived.
+        if self._pending_reanchor_ts is not None:
+            self._first_ts = self._pending_reanchor_ts
+            self._pending_reanchor_ts = None
+            target = self._pending_play_at()
+            if target is not None:
+                self._cursor_us = target
+            self._last_reanchor_loop = loop_us
+            logger.info(
+                "SyncAudioPlayer: starvation recovery applied - cursor "
+                "re-anchored to fresh chunk"
+            )
         if status and getattr(status, "output_underrun", False):
-            if self._first_ts is not None:
-                self._cursor_us = self._compute_play_time(self._first_ts)
+            # Re-cursor to the audio we are actually about to play, not to
+            # the stream-start timestamp (stale after reconnects).
+            target = self._pending_play_at()
+            if target is not None:
+                self._cursor_us = target
                 logger.debug("SyncAudioPlayer: underrun, re-cursor")
 
         # Startup gate: wait until enough chunks are buffered to absorb jitter
@@ -207,9 +298,27 @@ class SyncAudioPlayer:
         if not self._queue.empty() or self._leftover is not None:
             self._consume(outdata, frames, loop_us)
 
-        # Smooth skew correction (bounded)
+        self._log_starvation(loop_us)
         self._apply_correction(loop_us)
         self._notify_skew(loop_us)
+
+    def _log_starvation(self, loop_us: int) -> None:
+        """Rate-limited WARNING while nothing is pending (playing silence)."""
+        if not self._has_played:
+            return
+        if self._queue.empty() and self._leftover is None:
+            if self._starve_since_loop is None:
+                self._starve_since_loop = loop_us
+                logger.warning(
+                    "SyncAudioPlayer: starved - no audio pending, playing silence"
+                )
+            elif loop_us - self._starve_since_loop > self._STARVE_LOG_INTERVAL_US:
+                self._starve_since_loop = loop_us
+                logger.warning(
+                    "SyncAudioPlayer: still starved (no audio for 5 s+)"
+                )
+        else:
+            self._starve_since_loop = None
 
     def _consume(self, outdata, frames: int, loop_us: int) -> None:
         """Copy as many due samples as possible into the output buffer."""
@@ -250,6 +359,8 @@ class SyncAudioPlayer:
             self._advance_cursor(take)
             if take < chunk_samples:
                 self._leftover = (ts, data[take_bytes:])
+        if out_pos > 0:
+            self._last_consume_loop = loop_us
         # remainder stays silence (already zeroed)
 
     def _advance_cursor(self, samples: int) -> None:
@@ -292,27 +403,54 @@ class SyncAudioPlayer:
 
     # ------------------------------------------------------------- correction
 
+    def _pending_play_at(self) -> Optional[int]:
+        """Loop-clock play instant of the next audio we would consume.
+
+        Prefers the partial-chunk tail, then the queue head. Returns None
+        when nothing is pending (queue empty): there is no audio position to
+        align to, so callers skip the reset instead of anchoring to a stale
+        timestamp.
+        """
+        if self._leftover is not None:
+            return self._compute_play_time(self._leftover[0])
+        try:
+            ts = self._queue.queue[0][0]
+        except IndexError:
+            return None
+        return self._compute_play_time(ts)
+
     def _apply_correction(self, loop_us: int) -> None:
-        """Smoothly absorb drift: nudge the cursor toward the DAC moment."""
+        """Re-anchor the cursor to the pending audio when skew runs away.
+
+        The cursor only moves by consuming audio. When it departs from the
+        pending audio by more than the threshold (stalled stream, mid-track
+        reconnect, clock shift), reset it to the next chunk's scheduled play
+        instant - bounded by a cooldown so a persistently wrong timeline
+        cannot spam resets. No gradual nudging: moving the cursor without
+        consuming audio decouples it from the real playback position, and
+        combined with a stale re-anchor target it marched the reported skew
+        backwards forever (-473 ms per 5 s window in the field).
+        """
         if self._first_ts is None:
             return
-        # Compare the cursor (next frame's play instant) with the actual
-        # playback position (DAC-mapped loop time).
         err = self._cursor_us - loop_us
-        if abs(err) > self._REANCHOR_THRESHOLD_US:
-            now = self._now_us()
-            if now - self._last_reanchor_loop > self._REANCHOR_COOLDOWN_US:
-                self._cursor_us = self._compute_play_time(self._first_ts)
-                self._last_reanchor_loop = now
-                logger.info("SyncAudioPlayer: re-anchored (skew %d ms)", err // 1000)
-                return
-        if abs(err) < self._CORRECTION_DEADBAND_US:
+        if abs(err) <= self._REANCHOR_THRESHOLD_US:
             return
-        # Feed the filter for smoothing, then nudge incrementally
-        self._sync_filter.update(err, 0, loop_us)
-        filtered = self._sync_filter.offset
-        if abs(filtered) > self._CORRECTION_DEADBAND_US:
-            self._cursor_us -= err // 50  # gradual: 2% per callback, bounded
+        now = self._now_us()
+        if now - self._last_reanchor_loop <= self._REANCHOR_COOLDOWN_US:
+            return
+        target = self._pending_play_at()
+        if target is None:
+            # Nothing pending: no meaningful position to align to. Leaving
+            # the cursor alone (instead of anchoring to the stale
+            # stream-start ts) avoids injecting the stream's whole age as a
+            # fake skew; the starvation log makes the silence visible.
+            return
+        self._cursor_us = target
+        self._last_reanchor_loop = now
+        logger.info(
+            "SyncAudioPlayer: re-anchored to pending audio (skew %d ms)", err // 1000
+        )
 
     # --------------------------------------------------------------- report
 

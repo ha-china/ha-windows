@@ -39,16 +39,6 @@ BUFFER_CAPACITY = 48000 * CHANNELS * (BIT_DEPTH // 8)
 STATIC_DELAY_MS = 50.0  # fixed extra delay after clock sync
 REQUIRED_LEAD_MS = 200.0  # decode/pre-buffer lead before the first chunk
 MIN_BUFFER_MS = 200.0  # sustained playback buffer for jitter absorption
-# Local target buffer: we feed sounddevice this much AHEAD of the server
-# clock instead of exactly on time. A fixed buffer absorbs scheduling jitter,
-# write() blocking and clock-drift residuals; chasing the exact play time
-# makes the skew grow monotonically (per-chunk overhead is never recovered).
-_TARGET_BUFFER_MS = 100.0
-
-# Drop backlog when more than this many PCM chunks are waiting. Each chunk is
-# ~512 samples @48 kHz (~10.7 ms), so this caps the reported offset at ~107 ms
-# - comfortably inside the +/-150 ms tolerance, and never growing.
-_MAX_QUEUE_DEPTH = 10
 
 
 def get_hostname() -> str:
@@ -540,6 +530,11 @@ class SendspinReceiver:
                 on_skew=self._notify_sync,
                 device=self._output_device,
             )
+        else:
+            # A new stream must not inherit the previous stream's timeline:
+            # normally stop() (stream end) already cleaned up, but a silent
+            # MA reconnect can start streaming again without one.
+            self._player.reset_stream_state()
         self._player.start()
 
     def set_output_device(self, device_name: Optional[str]) -> None:

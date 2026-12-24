@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-24
+
+### Added
+- Windows media keys control the Sendspin player (issue #22): the app now registers a System Media Transport Controls (SMTC) session, so keyboard/headset play-pause/stop/next/previous keys and the Windows media flyout drive Music Assistant playback. The system media overlay shows track title/artist/artwork and progress. Media keys are released whenever Music Assistant disconnects, and a new "Media Keys" toggle lives in the tray's Sendspin Player submenu (`smtc_enabled` preference, on by default). New dependency: `winrt-Windows.Media` (+ `winrt-Windows.Media.Interop`); the feature degrades to a no-op when the projections are unavailable.
+- "Continue Conversation" switch (HA device switch entity + tray menu toggle, off by default): after each reply/announcement the microphone reopens automatically and the pipeline restarts without the wake word. HA-requested continuations behave as before; a manual "stop" always wins over the preference.
+
+### Fixed
+- Home Assistant reconnected in a ~15s loop after the firmware-version pin: with native API 1.19 (ESPHome 2026.11.x) HA fetches device capabilities via `DeviceCapabilitiesRequest` instead of the legacy DeviceInfo fields. The emulator never answered, so HA hit its 10s response timeout, disconnected and retried forever. `DeviceCapabilitiesResponse` is now sent with the same voice-assistant feature flags as `DeviceInfoResponse`.
+- The simulated ESPHome firmware version is pinned to the current stable core (2026.11.3) instead of probing `aioesphomeapi.__version__` (an attribute that does not exist); the native-API version advertised in the Hello response was raised to 1.19 to match real 2026.11.x firmware.
+- Sendspin audio stalled with a growing negative drift (about -473ms per 5s) after Music Assistant silently reconnected mid-playback: the sync player now re-anchors against audio still queued for playback (`_pending_play_at`), skips re-anchoring while the queue is empty, recovers from idle-with-stale-timeline states, and reuses of a live player reset the stream state. SendspinTimeFilter/nudge dead code removed.
+
 ### Removed
 - Tray-hidden (sensors-only) mode (issue #11) and every piece of its machinery: the "Hide Tray Icon" tray menu item, the HA "Tray Icon" switch entity (`src/sensors/tray_icon_switch.py`, key 701), the `tray_icon_hidden` preference, the `_remote_features_enabled` gating (VA/Sendspin/remote commands are now always available) and the tray-icon visibility plumbing. A setup that hides the icon only to watch device sensors is better served by [System Bridge](https://system-bridge.timmo.dev/) - see the README "Notes".
 

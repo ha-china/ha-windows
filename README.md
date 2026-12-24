@@ -17,6 +17,7 @@ A Windows client that emulates an ESPHome device for seamless Home Assistant int
 - **Music Assistant Streaming**: Receive audio from Music Assistant via the Sendspin protocol and play it on Windows
 - **Auto-discovery**: Music Assistant finds the PC automatically over the network
 - **Volume Control**: Adjust Windows master volume from Music Assistant
+- **Media Keys**: Keyboard/headset play-pause/stop/next/previous keys and the Windows media flyout control Music Assistant playback (SMTC)
 
 ### 📊 System Monitoring Sensors
 
@@ -181,6 +182,7 @@ The client runs a Sendspin receiver (player `HA Windows`), which Music Assistant
 - Player appears in Music Assistant as a protocol player
 - Music Assistant streams PCM 16-bit / 48 kHz / stereo audio to the PC
 - Volume and mute are controlled from Music Assistant
+- Windows media keys (SMTC) control playback; the system media flyout shows track title/artist/artwork (toggle in tray: Sendspin Player > Media Keys)
 - Toggle on/off and connection status in the tray menu
 
 ## 📥 Installation

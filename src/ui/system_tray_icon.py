@@ -105,6 +105,7 @@ class SystemTrayIcon:
         self._on_mute_change: Optional[Callable] = None
         self._on_bubble_toggle: Optional[Callable] = None
         self._on_mini_player_toggle: Optional[Callable] = None
+        self._on_media_keys_toggle: Optional[Callable] = None
         self._on_sendspin_toggle: Optional[Callable] = None
         self._on_continue_conversation_toggle: Optional[Callable] = None
         self._on_conversation: Optional[Callable] = None
@@ -334,6 +335,22 @@ class SystemTrayIcon:
             except Exception as e:
                 logger.error(f"Failed to toggle mini player: {e}")
 
+    # --- Media keys (SMTC) ------------------------------------------------------
+
+    def _current_media_keys_enabled(self) -> bool:
+        if self._state is None:
+            return True
+        return getattr(self._state.preferences, "smtc_enabled", True)
+
+    def _toggle_media_keys(self) -> None:
+        new_state = not self._current_media_keys_enabled()
+        logger.info(f"Media keys toggled: {new_state}")
+        if self._on_media_keys_toggle:
+            try:
+                self._on_media_keys_toggle(new_state)
+            except Exception as e:
+                logger.error(f"Failed to toggle media keys: {e}")
+
     # --- Sendspin player ----------------------------------------------------
 
     def _current_sendspin_enabled(self) -> bool:
@@ -378,6 +395,13 @@ class SystemTrayIcon:
                 _i18n.t("mini_player"),
                 lambda icon, item: self._toggle_mini_player(),
                 checked=lambda item: self._current_mini_player_enabled(),
+            )
+        )
+        items.append(
+            pystray.MenuItem(
+                _i18n.t("media_keys"),
+                lambda icon, item: self._toggle_media_keys(),
+                checked=lambda item: self._current_media_keys_enabled(),
             )
         )
         return items
@@ -509,6 +533,7 @@ class SystemTrayIcon:
         on_continue_conversation_toggle: Callable = None,
         on_run_as_admin: Callable = None,
         on_mini_player_toggle: Callable = None,
+        on_media_keys_toggle: Callable = None,
     ) -> None:
         self._on_quit = on_quit
         if on_mic_change is not None:
@@ -529,6 +554,8 @@ class SystemTrayIcon:
             self._on_run_as_admin = on_run_as_admin
         if on_mini_player_toggle is not None:
             self._on_mini_player_toggle = on_mini_player_toggle
+        if on_media_keys_toggle is not None:
+            self._on_media_keys_toggle = on_media_keys_toggle
 
     def set_sendspin_status(self, connected: bool) -> None:
         """Update the displayed Sendspin connection status and refresh the menu."""

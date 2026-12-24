@@ -139,6 +139,16 @@ HIDDEN_IMPORTS = [
     'src.platforms',
     'src.platforms.base',
     'src.platforms.windows',
+    'src.platforms.media_session',
+    # Windows media keys (SMTC) projections, imported lazily at runtime
+    'winrt',
+    'winrt.windows.foundation',
+    'winrt.windows.media',
+    'winrt.windows.media.interop',
+    'winrt.windows.storage.streams',
+    'win32api',
+    'win32con',
+    'win32gui',
 ]
 
 # Dynamic imports that static analysis cannot see. Packages already covered by

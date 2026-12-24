@@ -225,6 +225,9 @@ class Preferences:
     conversation_bubble_enabled: bool = True
     sendspin_enabled: bool = True
     mini_player_enabled: bool = True
+    # Register with Windows SMTC so media keys / the system media flyout
+    # control the Sendspin player (Music Assistant streaming)
+    smtc_enabled: bool = True
     # Wake word sensitivity 0.0-1.0 (higher = easier to trigger); the probability
     # cutoff interpolates linearly from each model's manifest cutoff (0.0) to a
     # Voice PE-calibrated floor (1.0). Default 0.5 ≈ HA Voice PE "Moderately
@@ -757,6 +760,7 @@ class ServerState:
                             "conversation_bubble_enabled": self.preferences.conversation_bubble_enabled,
                             "sendspin_enabled": self.preferences.sendspin_enabled,
                             "mini_player_enabled": self.preferences.mini_player_enabled,
+                            "smtc_enabled": self.preferences.smtc_enabled,
                             "wake_word_sensitivity": self.preferences.wake_word_sensitivity,
                             "continue_conversation": self.preferences.continue_conversation,
                         },
@@ -789,6 +793,7 @@ class ServerState:
                 self.preferences.conversation_bubble_enabled = data.get("conversation_bubble_enabled", True)
                 self.preferences.sendspin_enabled = data.get("sendspin_enabled", True)
                 self.preferences.mini_player_enabled = data.get("mini_player_enabled", True)
+                self.preferences.smtc_enabled = data.get("smtc_enabled", True)
                 self.preferences.continue_conversation = data.get("continue_conversation", False)
                 # Clamp to 0.0-1.0 so a corrupt file cannot poison detection
                 try:

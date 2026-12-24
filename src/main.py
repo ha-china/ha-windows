@@ -187,6 +187,7 @@ class HomeAssistantWindows:
         self._mdns_refresh_task: asyncio.Task | None = None
         self._server_task: asyncio.Task | None = None
         self.sendspin = None  # SendspinReceiver instance
+        self.media_session = None  # WindowsMediaSession (SMTC media keys)
 
         self.running = False
         self._cleanup_done = threading.Event()
@@ -448,6 +449,9 @@ class HomeAssistantWindows:
             self.sendspin.set_sync_callback(self._on_sendspin_sync)
             self.sendspin.set_pairing_pin_callback(self._on_sendspin_pairing_pin)
             self.sendspin.set_pairing_mismatch_callback(self._on_sendspin_pairing_mismatch)
+            # Register the SMTC media session BEFORE the receiver so no
+            # metadata/artwork/connection callback can be missed.
+            self._ensure_media_session()
             # Retry: on immediate restart after quit, port 8928 may still be
             # in TIME_WAIT or held by the exiting process. start() swallows
             # the bind error internally, so check is_running and retry.
@@ -476,6 +480,10 @@ class HomeAssistantWindows:
             except Exception as e:
                 logger.error(f"Failed to stop Sendspin receiver: {e}")
             self.sendspin = None
+        # Music Assistant is gone: release the media keys and drop stale info.
+        if self.media_session:
+            self.media_session.set_keys_active(False)
+            self.media_session.clear()
 
     def _run_on_loop(self, coro) -> None:
         """Schedule a coroutine on the event loop from any thread (tray etc.)."""
@@ -511,6 +519,8 @@ class HomeAssistantWindows:
             mini_player.clear_track()
         except Exception as e:
             logger.debug(f"Mini player stream event failed: {e}")
+        if self.media_session:
+            self.media_session.clear()
 
     def _on_sendspin_metadata(self, info: dict) -> None:
         """Handle track metadata/progress updates from the Sendspin stream."""
@@ -528,6 +538,14 @@ class HomeAssistantWindows:
                 mini_player.update_progress(info.get("progress_ms", 0), info.get("speed", 0.0))
         except Exception as e:
             logger.debug(f"Mini player track update failed: {e}")
+        if self.media_session:
+            self.media_session.update_track(
+                title=info.get("title"),
+                artist=info.get("artist"),
+                duration_ms=info.get("duration_ms"),
+                progress_ms=info.get("progress_ms"),
+                speed=info.get("speed"),
+            )
 
     def _on_sendspin_artwork(self, data: bytes) -> None:
         """Handle album artwork frames from the Sendspin stream."""
@@ -537,6 +555,8 @@ class HomeAssistantWindows:
             mini_player.set_artwork(data)
         except Exception as e:
             logger.debug(f"Mini player artwork update failed: {e}")
+        if self.media_session:
+            self.media_session.update_artwork(data)
 
     def _on_sendspin_volume(self, volume: int, muted: bool) -> None:
         """Keep the mini player slider and mute icon in sync."""
@@ -593,6 +613,66 @@ class HomeAssistantWindows:
         except Exception as e:
             logger.error(f"Sendspin re-pair restart failed: {e}")
 
+    # ------------------------------------------------------- Windows media keys (SMTC)
+
+    def _ensure_media_session(self) -> None:
+        """Start the SMTC session when enabled and not running yet."""
+        if not getattr(self.api_server.state.preferences, "smtc_enabled", True):
+            return
+        if self.media_session is not None:
+            return
+        try:
+            from src.platforms.media_session import WindowsMediaSession
+
+            session = WindowsMediaSession(on_command=self._on_media_key_command, loop=self._event_loop)
+            if not session.start():
+                return
+            self.media_session = session
+            # Catch up on state that arrived before the session existed.
+            session.set_keys_active(bool(self.sendspin and self.sendspin.is_connected))
+            session.set_playing(bool(self.sendspin and self.sendspin.is_playing()))
+        except Exception as e:
+            logger.warning(f"Failed to start Windows media session: {e}")
+            self.media_session = None
+
+    def _on_media_key_command(self, command: str) -> None:
+        """Forward a Windows media key press to Music Assistant (any thread)."""
+        from aiosendspin.models.types import MediaCommand
+
+        mapping = {
+            "play": MediaCommand.PLAY,
+            "pause": MediaCommand.PAUSE,
+            "stop": MediaCommand.STOP,
+            "next": MediaCommand.NEXT,
+            "previous": MediaCommand.PREVIOUS,
+        }
+        command_obj = mapping.get(command)
+        if command_obj is None or self.sendspin is None:
+            return
+        loop = self._event_loop
+        if loop is None or loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(self.sendspin.send_media_command(command_obj), loop)
+        # Optimistic UI update; MA's authoritative state arrives via metadata.
+        if command == "play":
+            self.sendspin.set_local_playing(True)
+        elif command in ("pause", "stop"):
+            self.sendspin.set_local_playing(False)
+        logger.info(f"Media key command: {command}")
+
+    def _on_tray_media_keys_toggle(self, enabled: bool) -> None:
+        """Handle the media keys (SMTC) toggle from the tray."""
+        state = self.api_server.state
+        state.preferences.smtc_enabled = enabled
+        state.save_preferences()
+
+        if enabled:
+            self._ensure_media_session()
+        elif self.media_session is not None:
+            self.media_session.stop()
+            self.media_session = None
+        logger.info(f"🎛 Windows media keys {'enabled' if enabled else 'disabled'}")
+
     def _on_sendspin_state(self, playing: bool) -> None:
         """Handle Sendspin playback state changes."""
         logger.info(f"🎵 Sendspin playing: {playing}")
@@ -606,6 +686,8 @@ class HomeAssistantWindows:
             mini_player.set_playing(playing)
         except Exception as e:
             logger.debug(f"Mini player state update failed: {e}")
+        if self.media_session:
+            self.media_session.set_playing(playing)
 
     def _on_sendspin_connection(self, connected: bool) -> None:
         """Handle Sendspin connection state changes (may run on any thread)."""
@@ -614,6 +696,9 @@ class HomeAssistantWindows:
                 self.tray.set_sendspin_status(connected)
             except Exception as e:
                 logger.debug(f"Sendspin status update error: {e}")
+        if self.media_session:
+            # Media keys belong to us only while Music Assistant is connected.
+            self.media_session.set_keys_active(connected)
         if not connected:
             try:
                 from src.ui import mini_player
@@ -731,6 +816,7 @@ class HomeAssistantWindows:
             on_sendspin_toggle=self._on_tray_sendspin_toggle,
             on_run_as_admin=self._relaunch_as_admin,
             on_mini_player_toggle=self._on_tray_mini_player_toggle,
+            on_media_keys_toggle=self._on_tray_media_keys_toggle,
         )
 
         # Apply the saved output device to the local playback backends
@@ -1035,6 +1121,14 @@ class HomeAssistantWindows:
 
         # Stop Sendspin receiver
         await self._stop_sendspin()
+
+        # Release the Windows media keys (SMTC session)
+        if self.media_session:
+            try:
+                self.media_session.stop()
+            except Exception as e:
+                logger.error(f"Failed to stop media session: {e}")
+            self.media_session = None
 
         # Stop system tray icon
         if self.tray:

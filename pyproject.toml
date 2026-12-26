@@ -34,7 +34,7 @@ dependencies = [
     "zeroconf>=0.100.0",
     "windows-toasts>=1.3.0; sys_platform == 'win32'",
     "winrt-Windows.Media>=3.2.1,<4; sys_platform == 'win32'",
-    "winrt-Windows.Media.Interop>=3.2.1,<4; sys_platform == 'win32'",
+    "winrt-Windows.Media.Interop>=3.2.1,<5; sys_platform == 'win32'",
     "pycaw>=0.0.1; sys_platform == 'win32'",
     "keyboard>=0.13.5; sys_platform == 'win32'",
     "Pillow>=10.0.0",
